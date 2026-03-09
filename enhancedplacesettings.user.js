@@ -2,7 +2,7 @@
 // @name         Enhanced Place Settings
 // @author       cooper (coollarper45)
 // @namespace    http://tampermonkey.net/
-// @version      3.0
+// @version      3.1
 // @description  Adds more settings + unlocks disabled tabs on place config + enhances /develop page
 // @match        https://www.pekora.zip/*
 // @grant        none
@@ -170,8 +170,7 @@
         a.appendChild(p);
         a.addEventListener('click', async e => {
             e.preventDefault(); e.stopPropagation();
-            // Close by removing boxOpen class (same as site)
-            if (box) box.classList.remove(...[...box.classList].filter(c => /boxOpen/.test(c)));
+            closeAllDropdowns();
             const next = getUniversePrivacy(universe) === 'Private' ? 'Public' : 'Private';
             try {
                 await setVisibility(universe.id, next, universe);
@@ -185,23 +184,26 @@
         dropdown.appendChild(a);
     }
 
+    function closeAllDropdowns() {
+        // Close site rows by removing boxOpen class
+        document.querySelectorAll('div[class*="box-0-2-"]').forEach(b => {
+            b.classList.remove(...[...b.classList].filter(c => /boxOpen/.test(c)));
+        });
+        // Close injected rows by setting display:none
+        document.querySelectorAll('[data-es-gear-wired]').forEach(b => {
+            const dd = b.parentElement?.querySelector('div[class*="boxDropdown-0-2-"]');
+            if (dd) dd.style.display = 'none';
+        });
+    }
+
     function wireGearToggle(box, dropdown) {
         if (box.dataset.esGearWired) return;
         box.dataset.esGearWired = '1';
         box.addEventListener('click', e => {
             e.stopPropagation();
             const isOpen = dropdown.style.display !== 'none';
-            // Close any other open injected dropdowns
-            document.querySelectorAll('[data-es-gear-wired]').forEach(b => {
-                if (b === box) return;
-                b.classList.remove(...[...b.classList].filter(c => /boxOpen/.test(c)));
-                const sibDd = b.closest('div[class*="container-0-2-"]')?.querySelector('div[class*="boxDropdown-0-2-"]');
-                if (sibDd) sibDd.style.display = 'none';
-            });
-            if (isOpen) {
-                dropdown.style.display = 'none';
-                box.classList.remove(...[...box.classList].filter(c => /boxOpen/.test(c)));
-            } else {
+            closeAllDropdowns();
+            if (!isOpen) {
                 dropdown.style.display = '';
                 const openCls = [...box.classList]
                     .find(c => /box-0-2-\d+$/.test(c))
@@ -422,17 +424,7 @@
 
         if (!document._esOutsideClick) {
             document._esOutsideClick = true;
-            document.addEventListener('click', () => {
-                // Close site dropdowns via boxOpen class removal
-                document.querySelectorAll('div[class*="box-0-2-"]').forEach(b => {
-                    b.classList.remove(...[...b.classList].filter(c => /boxOpen/.test(c)));
-                });
-                // Close our injected dropdowns via display
-                document.querySelectorAll('[data-es-gear-wired]').forEach(b => {
-                    const dd = b.closest('div[class*="container-0-2-"]')?.querySelector('div[class*="boxDropdown-0-2-"]');
-                    if (dd) dd.style.display = 'none';
-                });
-            });
+            document.addEventListener('click', () => closeAllDropdowns());
         }
     }
 
