@@ -2,7 +2,7 @@
 // @name         Enhanced Place Settings
 // @author       cooper (coollarper45)
 // @namespace    http://tampermonkey.net/
-// @version      1.8
+// @version      3.3
 // @description  Adds more settings + unlocks disabled tabs on place config + enhances /develop page
 // @match        https://www.pekora.zip/*
 // @grant        none
