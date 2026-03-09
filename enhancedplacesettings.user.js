@@ -2,7 +2,7 @@
 // @name         Enhanced Place Settings
 // @author       cooper (coollarper45)
 // @namespace    http://tampermonkey.net/
-// @version      3.1
+// @version      1.8
 // @description  Adds more settings + unlocks disabled tabs on place config + enhances /develop page
 // @match        https://www.pekora.zip/*
 // @grant        none
@@ -80,6 +80,8 @@
             .es-privacy-private { background-position: 0 -45px; }
             .es-privacy-friends { background-position: 0 -45px; }
             .es-vis-wrap { display:inline-flex; align-items:center; gap:5px; font-size:13px; }
+            [data-es-injected] p { color:black; padding:3px 6px; font-size:12px; font-family:Arial,Helvetica,sans-serif; }
+            [data-es-injected] a:hover p { background:#d8d8d8; }
         `;
         document.head.appendChild(s);
     }
@@ -156,6 +158,30 @@
         visP.appendChild(wrap);
     }
 
+    // ─── Dropdown close helpers ───────────────────────────────────────────────────
+    // We REMOVE dropdowns from the DOM entirely instead of hiding them.
+
+    function removeSiteDropdown(box) {
+        // Remove the site-rendered dropdown from the gear container
+        const container = box.closest('div[class*="container-0-2-"]') || box.parentElement;
+        container?.querySelectorAll('div[class*="boxDropdown-0-2-"]:not([data-es-injected])').forEach(dd => dd.remove());
+        // Strip the "open" class from the box so the site doesn't think it's open
+        box.classList.remove(...[...box.classList].filter(c => /boxOpen/.test(c)));
+    }
+
+    function removeInjectedDropdown(box) {
+        const container = box.closest('div[class*="container-0-2-"]') || box.parentElement;
+        container?.querySelectorAll('div[data-es-injected]').forEach(dd => dd.remove());
+        box.classList.remove(...[...box.classList].filter(c => /boxOpen/.test(c)));
+    }
+
+    function closeAllDropdowns() {
+        // Close all site-rendered dropdowns
+        document.querySelectorAll('div[class*="box-0-2-"]:not([data-es-gear-wired])').forEach(removeSiteDropdown);
+        // Close all injected dropdowns
+        document.querySelectorAll('div[class*="box-0-2-"][data-es-gear-wired]').forEach(removeInjectedDropdown);
+    }
+
     function injectVisToggleEntry(dropdown, box, universe, rowEl) {
         if (dropdown.querySelector('.es-vis-toggle-entry')) return;
         const entryClass = getEntryClassFromDropdown(dropdown) || getLiveEntryClass();
@@ -184,43 +210,47 @@
         dropdown.appendChild(a);
     }
 
-    function closeAllDropdowns() {
-        // Close site rows by removing boxOpen class
-        document.querySelectorAll('div[class*="box-0-2-"]').forEach(b => {
-            b.classList.remove(...[...b.classList].filter(c => /boxOpen/.test(c)));
-        });
-        // Close injected rows by setting display:none
-        document.querySelectorAll('[data-es-gear-wired]').forEach(b => {
-            const dd = b.parentElement?.querySelector('div[class*="boxDropdown-0-2-"]');
-            if (dd) dd.style.display = 'none';
-        });
-    }
-
-    function wireGearToggle(box, dropdown) {
+    function wireGearToggle(box, gearContainer, universe, rowEl) {
         if (box.dataset.esGearWired) return;
         box.dataset.esGearWired = '1';
         box.addEventListener('click', e => {
             e.stopPropagation();
-            const isOpen = dropdown.style.display !== 'none';
+            // Check if our injected dropdown is currently in the DOM (i.e. open)
+            const existing = gearContainer.querySelector('div[data-es-injected]');
+            // Close everything first
             closeAllDropdowns();
-            if (!isOpen) {
-                dropdown.style.display = '';
+            if (!existing) {
+                // Rebuild and insert the dropdown
+                const dropdown = buildInjectedDropdown(gearContainer, box, universe, rowEl);
+                gearContainer.appendChild(dropdown);
                 const openCls = [...box.classList]
                     .find(c => /box-0-2-\d+$/.test(c))
                     ?.replace(/box-0-2-(\d+)$/, 'boxOpen-0-2-$1') || 'boxOpen-0-2-126';
                 box.classList.add(openCls);
             }
+            // else: it was open, we already removed it above — toggle closed
         });
     }
 
-    function buildFullDropdown(gearContainer, box, universe, rowEl) {
-        gearContainer.querySelectorAll('div[class*="boxDropdown-0-2-"]').forEach(el => el.remove());
+    function wireSiteBoxInterceptor(box) {
+        if (box.dataset.esSiteWired) return;
+        box.dataset.esSiteWired = '1';
+        box.addEventListener('click', () => {
+            // Close all OTHER site rows and all injected rows
+            document.querySelectorAll('div[class*="box-0-2-"]:not([data-es-gear-wired])').forEach(b => {
+                if (b === box) return;
+                removeSiteDropdown(b);
+            });
+            document.querySelectorAll('div[class*="box-0-2-"][data-es-gear-wired]').forEach(removeInjectedDropdown);
+        }, true); // capture — runs before site's own handler
+    }
+
+    function buildInjectedDropdown(gearContainer, box, universe, rowEl) {
         const ddClass = getLiveDropdownClass();
         const dropdown = document.createElement('div');
         dropdown.className = ddClass;
-        // Hidden by default via display:none — shown/hidden by wireGearToggle
-        // right:0px matches site, position/z-index/styling comes from site's CSS class
-        dropdown.style.cssText = 'right:0px; display:none;';
+        dropdown.dataset.esInjected = '1';
+        dropdown.style.cssText = 'top:24px; right:-13px; width:100px; border:1px solid #777777; z-index:99; position:absolute; background:rgb(224,224,224);';
 
         function makeEntry(label, href, onClick) {
             const a = document.createElement('a'); a.href = href;
@@ -230,7 +260,8 @@
             if (onClick) {
                 a.addEventListener('click', e => {
                     e.preventDefault(); e.stopPropagation();
-                    dropdown.style.display = 'none';
+                    // Remove this dropdown from DOM
+                    dropdown.remove();
                     box.classList.remove(...[...box.classList].filter(c => /boxOpen/.test(c)));
                     onClick(e);
                 });
@@ -260,7 +291,7 @@
         refreshVis(); visA.appendChild(visP);
         visA.addEventListener('click', async e => {
             e.preventDefault(); e.stopPropagation();
-            dropdown.style.display = 'none';
+            dropdown.remove();
             box.classList.remove(...[...box.classList].filter(c => /boxOpen/.test(c)));
             const next = getUniversePrivacy(universe) === 'Private' ? 'Public' : 'Private';
             try {
@@ -273,8 +304,13 @@
         });
         dropdown.appendChild(visA);
 
-        gearContainer.appendChild(dropdown);
-        wireGearToggle(box, dropdown);
+        return dropdown;
+    }
+
+    function buildFullDropdown(gearContainer, box, universe, rowEl) {
+        // Remove any stale site or injected dropdowns
+        gearContainer.querySelectorAll('div[class*="boxDropdown-0-2-"], div[data-es-injected]').forEach(el => el.remove());
+        wireGearToggle(box, gearContainer, universe, rowEl);
     }
 
     function buildMissingGameRow(universe, existingRow) {
@@ -302,11 +338,13 @@
         const visP = findVisibilityP(row);
         if (visP) { visP.innerHTML = ''; visP.removeAttribute('style'); }
 
-        row.querySelectorAll('div[class*="boxDropdown-0-2-"]').forEach(el => el.remove());
+        // Remove ALL dropdowns from the cloned row
+        row.querySelectorAll('div[class*="boxDropdown-0-2-"], div[data-es-injected]').forEach(el => el.remove());
         row.querySelectorAll('.es-vis-toggle-entry, [data-es-vis-wrap]').forEach(el => el.remove());
         row.querySelectorAll('div[class*="box-0-2-"]').forEach(b => {
             b.classList.remove(...[...b.classList].filter(c => /boxOpen/.test(c)));
             delete b.dataset.esGearWired;
+            delete b.dataset.esSiteWired;
         });
         const gc = findGearContainer(row);
         if (gc) gc.removeAttribute('style');
@@ -333,7 +371,6 @@
         const rows = findGameRows();
         if (!rows.length) return;
 
-        // Stop observer re-entry BEFORE any DOM changes
         developDone = true;
 
         injectDevelopCSS();
@@ -346,9 +383,15 @@
         const byUniverseId = {};
         developUniverses.forEach(u => { byUniverseId[u.id] = u; });
 
-        // Batch fetch ALL thumbnails in one request
         const allUniverseIds = developUniverses.map(u => u.id);
         const thumbMap = await fetchGameThumbnails(allUniverseIds);
+
+        // Close any open dropdown when clicking outside
+        document.addEventListener('click', e => {
+            if (!e.target.closest('div[class*="container-0-2-"]')) {
+                closeAllDropdowns();
+            }
+        }, true);
 
         // Patch existing site rows
         findGameRows().forEach(rowEl => {
@@ -362,26 +405,29 @@
             rowEl.dataset.esPatchedDevelop = '1';
             patchVisibility(rowEl, universe);
 
-            // Set thumbnail — already fetched, no flash
             const img = rowEl.querySelector('.col-2 img');
             if (img && thumbMap[uid]) img.src = thumbMap[uid];
 
-            // For site rows: the site handles open/close itself.
-            // We only need to inject our toggle entry once the dropdown exists in DOM.
             const gearContainer = findGearContainer(rowEl);
             const box = findGearBox(rowEl);
             if (gearContainer && box) {
-                const dropdown = gearContainer.querySelector('div[class*="boxDropdown-0-2-"]');
-                if (dropdown) {
-                    // Dropdown already in DOM — inject our entry, leave site's toggle alone
-                    injectVisToggleEntry(dropdown, box, universe, rowEl);
-                } else {
-                    // Watch for site to inject it on first click
-                    new MutationObserver((_, mo) => {
-                        const dd = gearContainer.querySelector('div[class*="boxDropdown-0-2-"]');
-                        if (dd) { mo.disconnect(); injectVisToggleEntry(dd, box, universe, rowEl); }
-                    }).observe(gearContainer, { childList: true, subtree: true });
-                }
+                // Remove any existing site dropdown immediately
+                gearContainer.querySelectorAll('div[class*="boxDropdown-0-2-"]').forEach(el => el.remove());
+
+                // Wire the site box so clicking it closes all others
+                wireSiteBoxInterceptor(box);
+
+                // Watch for the site trying to inject a dropdown; remove it and add our entry instead
+                new MutationObserver((mutations, mo) => {
+                    mutations.forEach(m => {
+                        m.addedNodes.forEach(node => {
+                            if (node.nodeType === 1 && node.matches('div[class*="boxDropdown-0-2-"]:not([data-es-injected])')) {
+                                // Site just injected its dropdown — add our toggle entry to it
+                                injectVisToggleEntry(node, box, universe, rowEl);
+                            }
+                        });
+                    });
+                }).observe(gearContainer, { childList: true });
             }
         });
 
@@ -398,7 +444,6 @@
         const gamesContainer = existingRow?.parentElement;
 
         if (gamesContainer) {
-            // Build all injected rows in a DocumentFragment — single DOM write, no flash
             const frag = document.createDocumentFragment();
             developUniverses.forEach(universe => {
                 if (existingIds.has(universe.id)) return;
@@ -409,9 +454,9 @@
                 patchVisibility(newRow, universe);
                 frag.appendChild(newRow);
             });
-            gamesContainer.appendChild(frag); // Single DOM write
+            gamesContainer.appendChild(frag);
 
-            // Wire dropdowns after elements are in DOM
+            // Wire injected-row gear buttons after they're in the DOM
             document.querySelectorAll('[data-es-universe-id]').forEach(newRow => {
                 const uid = parseInt(newRow.dataset.esUniverseId);
                 const universe = byUniverseId[uid];
@@ -422,10 +467,8 @@
             });
         }
 
-        if (!document._esOutsideClick) {
-            document._esOutsideClick = true;
-            document.addEventListener('click', () => closeAllDropdowns());
-        }
+        // Wire site box interceptors on all non-injected boxes
+        document.querySelectorAll('div[class*="box-0-2-"]:not([data-es-gear-wired])').forEach(wireSiteBoxInterceptor);
     }
 
     // ─── SPA nav handling ─────────────────────────────────────────────────────────
@@ -1031,7 +1074,6 @@
             img.src = `/img/placeholder/icon_one.png`;
             img.alt = name;
             img.onerror = () => { img.style.background = '#ccc'; };
-            // Fetch thumbnail via the correct API
             apiFetch(`/apisite/thumbnails/v1/games/icons?size=150x150&format=png&universeIds=${universeId}`)
                 .then(d => { const item = (d.data || [])[0]; if (item?.imageUrl) img.src = item.imageUrl; }).catch(() => {});
             card.appendChild(img);
